@@ -728,9 +728,9 @@ main section .wrap{position:relative;z-index:1}
 /* ---------- molduras douradas que se desenham (svg criado via JS) ---------- */
 .medal{position:relative}
 .assinatura [data-curtain]{position:relative}
+.sign-wrap{position:relative;display:inline-block;line-height:0}
 .draw-frame{position:absolute;inset:-8px;width:calc(100% + 16px);height:calc(100% + 16px);pointer-events:none;overflow:visible}
-.draw-frame.draw-abs{inset:auto}
-.draw-frame rect{fill:none;stroke:#b28c4f;stroke-width:1.5;vector-effect:non-scaling-stroke;stroke-dasharray:100;stroke-dashoffset:100;transition:stroke-dashoffset 1.5s cubic-bezier(.22,.61,.21,1) .25s}
+.draw-frame rect{fill:none;stroke:#b28c4f;stroke-width:.55;stroke-dasharray:100;stroke-dashoffset:100;transition:stroke-dashoffset 1.5s cubic-bezier(.22,.61,.21,1) .25s}
 .drawn .draw-frame rect{stroke-dashoffset:0}
 
 /* ---------- hero imersivo: veu com zoom lento + marca d'agua com zoom em outro ritmo ---------- */
@@ -816,39 +816,56 @@ html.ultra-smooth{scroll-behavior:auto}
     svg.appendChild(rect);
     return svg;
   }
+  /* sem vector-effect: o non-scaling-stroke quebra o calculo do dash no Chrome
+     (a moldura renderizava parcial mesmo com dashoffset 0). A espessura e
+     compensada em JS pra renderizar sempre ~1.5px em qualquer tamanho. */
+  var frameSVGs=[];
+  function fitStroke(svg){
+    var w=svg.getBoundingClientRect().width;
+    var rect=svg.querySelector('rect');
+    if(w>0&&rect){ rect.style.strokeWidth=(150/w).toFixed(3); }
+  }
+  function trackFrame(svg){ frameSVGs.push(svg); fitStroke(svg); }
+  function refitStrokes(){ frameSVGs.forEach(fitStroke); }
+  window.addEventListener('resize',refitStrokes);
+  window.addEventListener('load',refitStrokes);
+  function markDrawn(t){
+    if(t.classList.contains('drawn')) return;
+    t.classList.add('drawn');
+    var rect=t.querySelector('.draw-frame rect');
+    if(!rect) return;
+    if(reduce){ rect.style.strokeDasharray='none'; return; }
+    /* estado final solido: concluida a transicao (1.5s + .25s de espera),
+       o traco passa a ser continuo e nao depende mais do dash */
+    setTimeout(function(){ rect.style.strokeDasharray='none'; },2100);
+  }
   function watchDraw(drawTarget,trigger){
     drawHosts.push(drawTarget);
-    if(reduce||!trigger){ drawTarget.classList.add('drawn'); return; }
-    if(trigger.classList.contains('fx-in')){ drawTarget.classList.add('drawn'); return; }
+    if(reduce||!trigger){ markDrawn(drawTarget); return; }
+    if(trigger.classList.contains('fx-in')){ markDrawn(drawTarget); return; }
     var mo=new MutationObserver(function(){
-      if(trigger.classList.contains('fx-in')){ drawTarget.classList.add('drawn'); mo.disconnect(); }
+      if(trigger.classList.contains('fx-in')){ markDrawn(drawTarget); mo.disconnect(); }
     });
     mo.observe(trigger,{attributes:true,attributeFilter:['class']});
   }
   try{
     var medal=document.querySelector('.medal');
-    if(medal){ medal.appendChild(makeFrameSVG()); watchDraw(medal, medal.querySelector('[data-curtain]')); }
+    if(medal){ var fmedal=makeFrameSVG(); medal.appendChild(fmedal); trackFrame(fmedal); watchDraw(medal, medal.querySelector('[data-curtain]')); }
     /* assinatura: a moldura NAO pode ficar dentro do span com clip-path (seria cortada);
-       ela vai pra secao, posicionada sobre a imagem */
+       ela fica num wrapper posicionado ao redor do span, com inset como a do
+       medalhao — sem medicao via JS, o wrapper acompanha a imagem sempre */
     var sign=document.querySelector('.assinatura [data-curtain]');
-    var sec=sign?sign.closest('section'):null;
-    if(sign&&sec){
+    if(sign){
+      var wrap=document.createElement('span');
+      wrap.className='sign-wrap';
+      sign.parentNode.insertBefore(wrap,sign);
+      wrap.appendChild(sign);
       var fsign=makeFrameSVG();
-      fsign.classList.add('draw-abs');
-      sec.appendChild(fsign);
-      watchDraw(sec, sign);
-      var placeSign=function(){
-        var r=sign.getBoundingClientRect(), sr=sec.getBoundingClientRect();
-        fsign.style.left=(r.left-sr.left-8)+'px';
-        fsign.style.top=(r.top-sr.top-8)+'px';
-        fsign.style.width=(r.width+16)+'px';
-        fsign.style.height=(r.height+16)+'px';
-      };
-      placeSign();
-      window.addEventListener('load',placeSign);
-      window.addEventListener('resize',placeSign);
+      wrap.appendChild(fsign);
+      trackFrame(fsign);
+      watchDraw(wrap, sign);
     }
-    setTimeout(function(){ drawHosts.forEach(function(h){ h.classList.add('drawn'); }); },7200);
+    setTimeout(function(){ drawHosts.forEach(markDrawn); },7200);
   }catch(e){}
 
   /* ---------- rolagem suave com inercia (JS puro, sem biblioteca) ---------- */
